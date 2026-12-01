@@ -14,7 +14,7 @@ func ValidateSlotFilter(filter models.SlotFilter) error {
 		validation.Field(&filter.Tab, validation.In("open", "mine").Error("вкладка: open или mine")),
 
 		// текст поиска
-		validation.Field(&filter.Query, validation.Length(0, 50).Error("текст поиска не должен быть больше 50 символов")),
+		validation.Field(&filter.Query, validation.RuneLength(0, 50).Error("текст поиска не должен быть больше 50 символов")),
 
 		// роль — из каталога ролей
 		validation.Field(&filter.Rolle, validation.By(RoleExists)),

@@ -19,12 +19,10 @@ func GetMyProjects(meID int) (models.MyProjectsResponse, error) {
 		return response, err
 	}
 
-	// «Участвую»: я исполнитель хотя бы в одном слоте чужого проекта
-	response.Participate, err = getRailProjects(`SELECT DISTINCT projects.id, projects.name, projects.status
-		FROM projects
-		INNER JOIN slots ON slots.project_id = projects.id
-		WHERE slots.user_id = ? AND projects.owner_id != ?
-		ORDER BY projects.id DESC`, meID, meID)
+	// Показываем также проекты, где принято приглашение и кандидат ждёт в очереди.
+	response.Participate, err = getRailProjects(`SELECT projects.id, projects.name, projects.status
+  FROM projects WHERE projects.owner_id != ? AND `+ProjectParticipantSQL+`
+  ORDER BY projects.id DESC`, meID, meID, meID)
 	if err != nil {
 		return response, err
 	}

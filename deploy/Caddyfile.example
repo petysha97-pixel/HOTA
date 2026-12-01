@@ -1,0 +1,4 @@
+# Замените api.example.com на домен API. Caddy получает HTTPS-сертификат автоматически.
+api.example.com {
+ reverse_proxy 127.0.0.1:8080
+}

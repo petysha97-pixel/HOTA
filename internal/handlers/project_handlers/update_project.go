@@ -4,14 +4,16 @@ import (
 	projectRepo "HOTA/internal/repositories/project"
 	"HOTA/internal/service"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 )
 
 type DTOUpdateProject struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
+	Name        *string `json:"name"`
+	Description *string `json:"description"`
 }
 
 // редактирования названия и описания проекта
@@ -36,7 +38,7 @@ func UpdateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	defer r.Body.Close()
 
-	if body.Name == "" && body.Description == "" {
+	if body.Name == nil && body.Description == nil {
 		http.Error(w, "Поля пустые, нечего обновлять", http.StatusBadRequest)
 		return
 	}
@@ -57,9 +59,23 @@ func UpdateProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Обновление названия и описания у проекиа
-	err = projectRepo.UpdateProjectInfo(projectData.ID, body.Name, body.Description)
+	// Отсутствующее поле не меняем, переданное проверяем перед записью.
+	if body.Name != nil {
+		*body.Name = strings.TrimSpace(*body.Name)
+	}
+	if body.Description != nil {
+		*body.Description = strings.TrimSpace(*body.Description)
+	}
+	if err := service.ValidateProjectChanges(body.Name, body.Description); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	err = projectRepo.UpdateProjectInfo(projectData.ID, body.Name, body.Description, userID)
 	if err != nil {
+		if errors.Is(err, projectRepo.ErrProjectUpdateConflict) {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
 		fmt.Printf("ошибка обновления проекта %v", err)
 		http.Error(w, "Ошибка обновления проекта", http.StatusInternalServerError)
 		return

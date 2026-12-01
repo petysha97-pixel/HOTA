@@ -22,8 +22,10 @@ func AnswerInvite(inviteID, userID int, accept bool) error {
 	defer tx.Rollback()
 
 	status := "declined"
+	decision := "отклонил"
 	if accept {
 		status = "accepted"
+		decision = "принял"
 	}
 
 	// Сначала меняем приглашение. Это также блокирует конкурирующие ответы в SQLite.
@@ -53,6 +55,24 @@ func AnswerInvite(inviteID, userID int, accept bool) error {
 			return ErrInviteForbidden
 		}
 		return ErrInviteAnswered
+	}
+
+	// Уведомляем владельца об ответе разработчика.
+	// Сообщение сохранится только вместе с успешным ответом.
+	_, err = tx.Exec(`
+  INSERT INTO notifications(user_id, text, project_id)
+  SELECT p.owner_id,
+      'Разработчик @' || u.Nickname || ' ' || ? ||
+      ' приглашение на слот «' || s.name || '» в проекте «' || p.name || '».',
+      p.id
+  FROM invites i
+  JOIN slots s ON s.id = i.slot_id
+  JOIN projects p ON p.id = s.project_id
+  JOIN users u ON u.id = i.user_id
+  WHERE i.id = ?
+ `, decision, inviteID)
+	if err != nil {
+		return fmt.Errorf("уведомление об ответе на приглашение: %w", err)
 	}
 
 	if !accept {

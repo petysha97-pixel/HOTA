@@ -4,21 +4,26 @@ import "time"
 
 // фильтры вкладки «Проекты» (приходят из адресной строки)
 type ProjectFilter struct {
+	SearchPage
 	Filter string // all — все, mine — мои (создал или в команде), role — есть открытый слот моей роли
-	Status string // draft / working / finished, пусто — все кроме finished
+	Status string // draft / working / finished, пусто — все статусы, включая finished
 	Query  string // текст: название, описание, ник автора, роли слотов
 	Rolle  string // моя роль — нужна для filter=role (берём из профиля)
 }
 
 // слот в карточке проекта
 type SlotShort struct {
-	ID          int     `json:"id"`
-	Name        string  `json:"name"`
-	Description string  `json:"description"` // техзадание
-	Rolle       string  `json:"rolle"`
-	Status      string  `json:"status"` // open / review / close / done
-	UserID      *int    `json:"userID"` // исполнитель, null — никого
-	Stack       []Stack `json:"stack"`
+	// Ник нужен карточке команды; полный профиль участника в список проектов не включаем.
+	UserNickname string `json:"userNickname,omitempty"`
+	// Публичные технологии участника без описаний опыта.
+	UserStack   []UserStackID `json:"userStack"`
+	ID          int           `json:"id"`
+	Name        string        `json:"name"`
+	Description string        `json:"description"` // техзадание
+	Rolle       string        `json:"rolle"`
+	Status      string        `json:"status"` // open / review / close / done
+	UserID      *int          `json:"userID"` // исполнитель, null — никого
+	Stack       []Stack       `json:"stack"`
 }
 
 // сколько слотов в каждом статусе
@@ -31,7 +36,18 @@ type ProjectCounts struct {
 }
 
 // карточка проекта: вкладка «Проекты» и страница проекта
+type ProjectImage struct {
+	ID     int64  `json:"id"`
+	URL    string `json:"url"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+}
+
 type ProjectCard struct {
+	Activity ProjectActivity `json:"activity"`
+	Images   []ProjectImage  `json:"images"`
+	// Поле выдаётся только владельцу и утверждённому участнику на странице проекта.
+	Repo          string        `json:"repo,omitempty"`
 	ID            int           `json:"id"`
 	Name          string        `json:"name"`
 	Description   string        `json:"description"`

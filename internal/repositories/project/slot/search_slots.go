@@ -10,21 +10,21 @@ import (
 
 // слоты для вкладки «Слоты»
 // берём только слоты, куда ещё можно попасть:
-//   - проект публичный, не завершён и не мой
+//   - проект публичный или доступен мне после приглашения, не завершён и не мой
 //   - слот open (ищут человека) или review (идёт знакомство)
 //
 // фильтры роль, «только свободные» и стек делаем в SQL, остальное — в хендлере
 func SearchSlots(filter models.SlotFilter, meID int) ([]models.SlotCard, error) {
 
 	query := `SELECT slots.id, slots.project_id, projects.name, slots.name, slots.description,
-	slots.rolle, slots.status, slots.user_id
+	slots.rolle, slots.status, slots.user_id, projects.privacy
 	FROM slots
 	INNER JOIN projects ON projects.id = slots.project_id
-	WHERE projects.privacy = 'public'
+	WHERE (projects.privacy = 'public' OR ` + projectRepo.ProjectParticipantSQL + `)
 	AND projects.status != 'finished'
 	AND projects.owner_id != ?
 	AND slots.status IN ('open', 'review')`
-	args := []any{meID}
+	args := []any{meID, meID, meID}
 
 	// роль слота
 	if filter.Rolle != "" {
@@ -66,7 +66,7 @@ func SearchSlots(filter models.SlotFilter, meID int) ([]models.SlotCard, error) 
 		var userID sql.NullInt64 // кандидата может не быть (NULL)
 
 		err := rows.Scan(&slot.ID, &slot.ProjectID, &slot.ProjectName, &slot.Name, &slot.Description,
-			&slot.Rolle, &slot.Status, &userID)
+			&slot.Rolle, &slot.Status, &userID, &slot.ProjectPrivacy)
 		if err != nil {
 			return nil, fmt.Errorf("ошибка сканирования слота: %w", err)
 		}

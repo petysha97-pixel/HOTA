@@ -2,69 +2,50 @@ package slot
 
 import (
 	"HOTA/internal/models"
+	"database/sql"
 	"errors"
 	"fmt"
 )
 
-// Снимаем утверждённого разработчика и открываем слот.
-func RemoveApprovedMember(slotID int) (int64, error) {
-	// Начинаем общую операцию из нескольких SQL-запросов.
+var ErrRemoveMemberConflict = errors.New("нет выбранного кандидата либо слот уже изменился")
+
+// Снимаем выбранного кандидата, освобождаем слот и уведомляем его одной транзакцией.
+func RemoveSlotCandidate(slotID, ownerID int) error {
 	tx, err := models.UserDB.Begin()
 	if err != nil {
-		return 0, fmt.Errorf("начало транзакции: %w", err)
+		return fmt.Errorf("начало снятия кандидата: %w", err)
 	}
 	defer tx.Rollback()
-
-	// Снимаем утверждённую заявку.
-	res, err := tx.Exec(`
-		UPDATE applicationsSlot
-		SET status = 'removed',
-		    updated_at = CURRENT_TIMESTAMP
-		WHERE slot_id = ?
-		  AND status = 'approved'
-	`, slotID)
+	var applicantID int
+	// На знакомстве заявка pending. Другие ожидающие заявки не меняем.
+	err = tx.QueryRow(`UPDATE applicationsSlot SET status='removed',updated_at=CURRENT_TIMESTAMP
+  WHERE slot_id=? AND status IN ('pending','approved') AND EXISTS (
+   SELECT 1 FROM slots s JOIN projects p ON p.id=s.project_id
+   WHERE s.id=applicationsSlot.slot_id AND s.user_id=applicationsSlot.user_id
+    AND s.status IN ('open','review') AND p.owner_id=? AND p.status!='finished'
+  ) RETURNING user_id`, slotID, ownerID).Scan(&applicantID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrRemoveMemberConflict
+	}
 	if err != nil {
-		return 0, fmt.Errorf("снятие заявки: %w", err)
+		return fmt.Errorf("снятие заявки: %w", err)
 	}
-
-	count, err := res.RowsAffected()
+	result, err := tx.Exec("UPDATE slots SET user_id=NULL,status='open' WHERE id=? AND user_id=? AND status IN ('open','review')", slotID, applicantID)
 	if err != nil {
-		return 0, fmt.Errorf("подсчёт изменённых заявок: %w", err)
+		return fmt.Errorf("освобождение слота: %w", err)
 	}
-
-	if count == 0 {
-		return 0, errors.New("нет утверждённого разработчика для снятия")
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
 	}
-
 	if count != 1 {
-		return 0, errors.New("на слоте несколько утверждённых заявок")
+		return ErrRemoveMemberConflict
 	}
-
-	// Убираем исполнителя и открываем слот.
-	res, err = tx.Exec(`
-		UPDATE slots
-		SET user_id = NULL,
-		    status = 'open'
-		WHERE id = ?
-		  AND status IN ('open', 'review')
-	`, slotID)
+	_, err = tx.Exec(`INSERT INTO notifications(user_id,text,project_id)
+  SELECT ?,'Вы сняты со слота «'||s.name||'» в проекте «'||p.name||'».',p.id
+  FROM slots s JOIN projects p ON p.id=s.project_id WHERE s.id=?`, applicantID, slotID)
 	if err != nil {
-		return 0, fmt.Errorf("освобождение слота: %w", err)
+		return fmt.Errorf("уведомление о снятии: %w", err)
 	}
-
-	changed, err := res.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("подсчёт изменённых слотов: %w", err)
-	}
-
-	if changed != 1 {
-		return 0, errors.New("слот не найден или его нельзя освободить")
-	}
-
-	// Только здесь сохраняются оба изменения.
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("сохранение транзакции: %w", err)
-	}
-
-	return count, nil
+	return tx.Commit()
 }

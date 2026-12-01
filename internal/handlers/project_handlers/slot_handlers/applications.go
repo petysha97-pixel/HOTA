@@ -54,6 +54,12 @@ func ApplicationsSlot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// В приватном проекте очередь создаётся только при принятии приглашения.
+	if projectData.Privacy != "public" {
+		http.Error(w, "В приватный проект можно попасть только по приглашению", http.StatusForbidden)
+		return
+	}
+
 	if projectData.OwnerID == userID {
 		http.Error(w, "Нельзя откликнуться на собственный слот", http.StatusForbidden)
 		return

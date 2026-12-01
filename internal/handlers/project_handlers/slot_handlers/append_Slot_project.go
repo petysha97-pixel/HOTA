@@ -4,6 +4,7 @@ import (
 	"HOTA/internal/models"
 	projectRepo "HOTA/internal/repositories/project"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strconv"
 
@@ -71,6 +72,10 @@ func CreateSlotInProject(w http.ResponseWriter, r *http.Request) {
 		Status:      "open", // новый слот всегда открыт
 	}
 	if err = projectRepo.CreateSlot(slotModel); err != nil {
+		if errors.Is(err, projectRepo.ErrSlotCreateConflict) {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
 		fmt.Printf("Ошибка создания слота %v\n", err)
 		http.Error(w, "Ошибка создания слота", http.StatusInternalServerError)
 		return

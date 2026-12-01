@@ -23,46 +23,35 @@ func CountUserStacks(userID int) (int, error) {
 }
 
 // добавляем одну технологию в стек пользователя (не больше 6)
+// Количество проверяем в момент вставки, чтобы параллельные запросы не превысили лимит.
 func AddStackUser(userID, stackID int, description string) error {
-
-	//проверяем есть ли стек такой в БД
-	var ex bool
-	qwery := `SELECT EXISTS(SELECT 1 FROM stacks WHERE id = ?)`
-	err := models.UserDB.QueryRow(qwery, stackID).Scan(&ex)
+	result, err := models.UserDB.Exec(`INSERT INTO user_stacks(user_id,stack_id,description)
+  SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM stacks WHERE id=?)
+   AND NOT EXISTS(SELECT 1 FROM user_stacks WHERE user_id=? AND stack_id=?)
+   AND (SELECT COUNT(*) FROM user_stacks WHERE user_id=?)<6
+  ON CONFLICT(user_id,stack_id) DO NOTHING`, userID, stackID, description, stackID, userID, stackID, userID)
 	if err != nil {
-		return fmt.Errorf("ошибка проверки стека %w", err)
+		return fmt.Errorf("добавление технологии: %w", err)
 	}
-	if !ex {
+	count, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("проверка добавления технологии: %w", err)
+	}
+	if count == 1 {
+		return nil
+	}
+	var exists, already bool
+	if err := models.UserDB.QueryRow(`SELECT EXISTS(SELECT 1 FROM stacks WHERE id=?),
+  EXISTS(SELECT 1 FROM user_stacks WHERE user_id=? AND stack_id=?)`, stackID, userID, stackID).Scan(&exists, &already); err != nil {
+		return fmt.Errorf("проверка технологии: %w", err)
+	}
+	if !exists {
 		return ErrStackNotFound
 	}
-
-	//может, эта технология уже есть у пользователя
-	qwery = `SELECT EXISTS(SELECT 1 FROM user_stacks WHERE user_id = ? AND stack_id = ?)`
-	err = models.UserDB.QueryRow(qwery, userID, stackID).Scan(&ex)
-	if err != nil {
-		return fmt.Errorf("ошибка проверки стека пользователя %w", err)
-	}
-	if ex {
+	if already {
 		return ErrStackAlreadyAdded
 	}
-
-	//не больше 6 технологий
-	count, err := CountUserStacks(userID)
-	if err != nil {
-		return err
-	}
-	if count >= 6 {
-		return ErrStackLimit
-	}
-
-	//Добавляем связь между юзером и стеком
-	qwery = `INSERT INTO user_stacks (user_id, stack_id, description) VALUES (?, ?, ?)`
-	_, err = models.UserDB.Exec(qwery, userID, stackID, description)
-	if err != nil {
-		return fmt.Errorf("ошибка добавления стека %w", err)
-	}
-
-	return nil
+	return ErrStackLimit
 }
 
 // меняем описание опыта у одной технологии пользователя

@@ -3,17 +3,27 @@ package project
 import (
 	"HOTA/internal/models"
 	"database/sql"
+	"errors"
 	"fmt"
 )
+
+var ErrSlotCreateConflict = errors.New("в проекте уже 6 слотов или проект завершён")
 
 // записываем слот и его стек
 // вызываем только внутри транзакции (tx), чтобы при ошибке всё откатилось
 func createSlot(tx *sql.Tx, slot *models.Slot) error {
 
 	// id и дату создания ставит сама БД, забираем их через RETURNING
-	query := `INSERT INTO slots (project_id, name, description, rolle, status) VALUES (?, ?, ?, ?, ?) RETURNING id, created_at`
+	// Лимит и статус проверяются под блокировкой того же INSERT.
+	query := `INSERT INTO slots (project_id,name,description,rolle,status)
+  SELECT p.id,?,?,?,? FROM projects p WHERE p.id=? AND p.status!='finished'
+   AND (SELECT COUNT(*) FROM slots WHERE project_id=p.id)<6
+  RETURNING id,created_at`
 
-	err := tx.QueryRow(query, slot.ProjectID, slot.Name, slot.Description, slot.Rolle, slot.Status).Scan(&slot.ID, &slot.CreatAt)
+	err := tx.QueryRow(query, slot.Name, slot.Description, slot.Rolle, slot.Status, slot.ProjectID).Scan(&slot.ID, &slot.CreatAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrSlotCreateConflict
+	}
 	if err != nil {
 		return fmt.Errorf("ошибка создание слота %w", err)
 	}

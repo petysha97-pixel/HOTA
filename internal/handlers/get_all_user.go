@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // вкладка «Разработчики»: список и поиск
@@ -47,6 +48,15 @@ func GetUsers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	page, err := service.ParseSearchPage(r)
+	if err != nil {
+		http.Error(w, err.Error(), 400)
+		return
+	}
+	filter.SearchPage = page
+	if !service.AllowUserAction(w, userID, "search", 60, time.Minute) {
+		return
+	}
 	users, err := repositories.GetUsers(filter, userID)
 	if err != nil {
 		fmt.Printf("Ошибка получения разработчиков %v\n", err)
@@ -54,6 +64,11 @@ func GetUsers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	more := len(users) > page.Limit
+	if more {
+		users = users[:page.Limit]
+	}
+	service.SearchPageHeaders(w, page, more)
 	usersDTO := []models.UserResponse{}
 	for _, user := range users {
 		// берём стек вместе с описанием опыта (нужен для карточки разработчика)
@@ -62,11 +77,6 @@ func GetUsers(w http.ResponseWriter, r *http.Request) {
 			fmt.Printf("Ошибка получения стека разработчика %v\n", err)
 			http.Error(w, "Ошибка получения стека разработчика", http.StatusInternalServerError)
 			return
-		}
-
-		// текстовый поиск: ник, имя, роль или название технологии
-		if !textFound(filter.Query, user, stack) {
-			continue
 		}
 
 		usersDTO = append(usersDTO, models.UserResponse{
@@ -82,20 +92,4 @@ func GetUsers(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(usersDTO)
-}
-
-// есть ли текст поиска в нике, имени, роли или технологиях разработчика
-// ищем без учёта больших и маленьких букв (работает и для русских)
-func textFound(text string, user models.User, stack []models.Stack) bool {
-	if text == "" {
-		return true // текста нет — подходит любой
-	}
-
-	vse := []string{user.Nickname, user.Name, user.Rolle}
-	for _, s := range stack {
-		vse = append(vse, s.Name)
-	}
-
-	stroka := strings.ToLower(strings.Join(vse, " "))
-	return strings.Contains(stroka, strings.ToLower(text))
 }

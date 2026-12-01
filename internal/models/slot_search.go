@@ -12,15 +12,16 @@ type SlotFilter struct {
 
 // карточка слота во вкладке «Слоты»
 type SlotCard struct {
-	ID          int     `json:"id"`
-	ProjectID   int     `json:"projectID"`
-	ProjectName string  `json:"projectName"`
-	Name        string  `json:"name"`
-	Description string  `json:"description"` // техзадание
-	Rolle       string  `json:"rolle"`
-	Status      string  `json:"status"` // open или review (идёт знакомство)
-	UserID      *int    `json:"userID"` // кандидат на review, null — никого
-	Stack       []Stack `json:"stack"`
+	ID             int     `json:"id"`
+	ProjectID      int     `json:"projectID"`
+	ProjectName    string  `json:"projectName"`
+	ProjectPrivacy string  `json:"projectPrivacy"` // Для приватных слотов доступен только вход по приглашению.
+	Name           string  `json:"name"`
+	Description    string  `json:"description"` // техзадание
+	Rolle          string  `json:"rolle"`
+	Status         string  `json:"status"` // open или review (идёт знакомство)
+	UserID         *int    `json:"userID"` // кандидат на review, null — никого
+	Stack          []Stack `json:"stack"`
 
 	// сравнение с моим стеком
 	StackHits    int      `json:"stackHits"`    // сколько технологий слота у меня есть

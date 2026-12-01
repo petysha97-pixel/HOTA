@@ -2,6 +2,7 @@ package project
 
 import (
 	"HOTA/internal/models"
+	"errors"
 	"fmt"
 )
 
@@ -56,13 +57,21 @@ func UpdateProjectPrivacy(ProjectID int, privacy string) error {
 
 }
 
-// обновить названия и описания проекта
-func UpdateProjectInfo(projectID int, name, description string) error {
-	query := `UPDATE projects SET name = ?, description = ? WHERE id = ?`
-	_, err := models.UserDB.Exec(query, name, description, projectID)
+var ErrProjectUpdateConflict = errors.New("проект изменился или завершён")
+
+// Непереданные поля сохраняем в SQL, чтобы параллельные правки не затирали друг друга.
+func UpdateProjectInfo(projectID int, name, description *string, ownerID int) error {
+	result, err := models.UserDB.Exec(`UPDATE projects SET name=COALESCE(?,name),description=COALESCE(?,description)
+  WHERE id=? AND owner_id=? AND status!='finished'`, name, description, projectID, ownerID)
 	if err != nil {
-		return fmt.Errorf("ошибка обновления приватности: %w", err)
+		return fmt.Errorf("обновление проекта: %w", err)
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("проверка обновления проекта: %w", err)
+	}
+	if count != 1 {
+		return ErrProjectUpdateConflict
 	}
 	return nil
-
 }

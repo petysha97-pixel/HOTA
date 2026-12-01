@@ -11,7 +11,7 @@ import (
 
 // страница проекта: проект, ник автора и слоты со стеком
 // GET /project/{id}
-// приватный проект видят только создатель и исполнители его слотов
+// Приватный проект видят создатель, участники и приглашённые кандидаты в очереди.
 func GetProject(w http.ResponseWriter, r *http.Request) {
 
 	userID, err := service.ContextUserIDValid(r)
@@ -27,27 +27,27 @@ func GetProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	project, err := projectRepo.GetProjectCard(projectID)
+	project, err := projectRepo.GetProjectCard(projectID, userID)
 	if err != nil {
 		fmt.Printf("Ошибка получения проекта %v\n", err)
 		http.Error(w, "Проект не найден", http.StatusNotFound)
 		return
 	}
 
-	// приватный: пускаем создателя и разработчков
-	if project.Privacy == "private" {
-		mozhno := project.OwnerID == userID
-		for _, slot := range project.Slots {
-			if slot.UserID != nil && *slot.UserID == userID {
-				mozhno = true
-			}
-		}
-		if !mozhno {
-			http.Error(w, "Доступ запрещён", http.StatusForbidden)
-			return
-		}
+	// После принятия приглашения очередь тоже даёт доступ к приватному проекту.
+	allowed, err := projectRepo.CanViewProject(projectID, userID)
+	if err != nil {
+		fmt.Printf("Ошибка проверки доступа к проекту: %v\n", err)
+		http.Error(w, "Ошибка проверки доступа", http.StatusInternalServerError)
+		return
+	}
+	if !allowed {
+		http.Error(w, "Доступ запрещён", http.StatusForbidden)
+		return
 	}
 
+	// Ссылка зависит от пользователя: запрещаем хранить ответ в общем кеше.
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(project)
 }

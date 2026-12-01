@@ -42,8 +42,16 @@ func GetUsers(filter models.UserFilter, meID int) ([]models.User, error) {
 		args = append(args, len(filter.StackID))
 	}
 
-	// новые разработчики сверху
-	query += ` ORDER BY id DESC`
+	// Текст фильтруется до LIMIT: подходящие карточки не теряются между страницами.
+	if filter.Query != "" {
+		query += ` AND nota_contains(Nickname || ' ' || COALESCE(Name,'') || ' ' || Rolle || ' ' ||
+   COALESCE((SELECT group_concat(s.name,' ') FROM user_stacks us JOIN stacks s ON s.id=us.stack_id WHERE us.user_id=users.id),''),?)=1`
+		args = append(args, filter.Query)
+	}
+	limit, offset := filter.SearchPage.Bounds()
+	// Одна лишняя карточка нужна только для признака следующей страницы.
+	query += ` ORDER BY id DESC LIMIT ? OFFSET ?`
+	args = append(args, limit+1, offset)
 
 	rows, err := models.UserDB.Query(query, args...)
 	if err != nil {

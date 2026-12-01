@@ -2,6 +2,7 @@ package service
 
 import (
 	"HOTA/internal/models"
+	"HOTA/internal/textguard"
 
 	validation "github.com/go-ozzo/ozzo-validation/v4"
 )
@@ -12,14 +13,14 @@ func ValidateProlectStruct(project models.DTOProject) error {
 
 		//Название проекта
 		validation.Field(&project.Name, validation.Required.Error("Название проекта не может быть пустым"),
-			validation.Length(3, 50).Error("Название проекта не должно быть меньше 3 символов и больше 50")),
+			validation.RuneLength(3, 50).Error("Название проекта не должно быть меньше 3 символов и больше 50"), validation.By(textguard.Rule(50, 1))),
 
 		//Описание проекта
 		validation.Field(&project.Description, validation.Required.Error("Описание проекта не может быть пустым"),
-			validation.Length(15, 300).Error("Описание проекта не должно быть меньше 15 символов и больше 300")),
+			validation.RuneLength(15, 300).Error("Описание проекта не должно быть меньше 15 символов и больше 300"), validation.By(textguard.Rule(300, 6))),
 
 		//приватность проекта
-		validation.Field(&project.Privacy, validation.In("public", "private").Error("Укажите приватность проекта")),
+		validation.Field(&project.Privacy, validation.Required, validation.In("public", "private").Error("Укажите приватность проекта")),
 
 		//статус проекта
 		validation.Field(&project.Status, validation.In("draft", "working", "finished").Error("Укажите статус проекта")),
@@ -37,10 +38,10 @@ func ValidateSlotStruct(slot models.DTOSlot) error {
 
 		//название слота
 		validation.Field(&slot.Name, validation.Required.Error("Название слота не может быть пустым"),
-			validation.Length(3, 50).Error("Название слота не должно быть меньше 3 символов и больше 50")),
+			validation.RuneLength(3, 50).Error("Название слота не должно быть меньше 3 символов и больше 50"), validation.By(textguard.Rule(50, 1))),
 
 		//описание слота (техзадание) — по желанию
-		validation.Field(&slot.Description, validation.Length(0, 300).Error("Описание слота не должно быть больше 300 символов")),
+		validation.Field(&slot.Description, validation.RuneLength(0, 300).Error("Описание слота не должно быть больше 300 символов"), validation.By(textguard.Rule(300, 6))),
 
 		//роль слота — из каталога ролей
 		validation.Field(&slot.Rolle, validation.Required, validation.By(RoleExists)),
@@ -50,4 +51,19 @@ func ValidateSlotStruct(slot models.DTOSlot) error {
 			validation.Required, // Минимум 1 стек
 		), validation.By(StacksExist)),
 	)
+}
+
+// При частичном редактировании проверяем только переданные поля.
+func ValidateProjectChanges(name, description *string) error {
+	if name != nil {
+		if err := validation.Validate(*name, validation.Required, validation.RuneLength(3, 50), validation.By(textguard.Rule(50, 1))); err != nil {
+			return validation.Errors{"name": err}
+		}
+	}
+	if description != nil {
+		if err := validation.Validate(*description, validation.Required, validation.RuneLength(15, 300), validation.By(textguard.Rule(300, 6))); err != nil {
+			return validation.Errors{"description": err}
+		}
+	}
+	return nil
 }

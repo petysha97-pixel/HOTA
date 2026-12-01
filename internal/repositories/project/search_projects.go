@@ -8,7 +8,7 @@ import (
 
 // проекты для вкладки «Проекты»
 // видимость: публичный проект, или я создатель, или я исполнитель в его слоте
-// фильтры статус, «Мои» и «Моя роль» делаем в SQL, текст ищем в хендлере
+// Фильтры, текстовый поиск и сортировка по дате выполняются в SQL.
 func SearchProjects(filter models.ProjectFilter, meID int) ([]models.ProjectCard, error) {
 
 	query := `SELECT projects.id, projects.name, projects.description, projects.status, projects.privacy,
@@ -17,26 +17,20 @@ func SearchProjects(filter models.ProjectFilter, meID int) ([]models.ProjectCard
 	INNER JOIN users ON users.id = projects.owner_id
 	WHERE (projects.privacy = 'public'
 		OR projects.owner_id = ?
-		OR EXISTS (SELECT 1 FROM slots WHERE slots.project_id = projects.id AND slots.user_id = ?))`
-	args := []any{meID, meID}
+		OR ` + ProjectParticipantSQL + `)`
+	args := []any{meID, meID, meID}
 
-	// статус: завершённые видны только при status=finished
+	// Пустой status означает все статусы, включая finished.
 	if filter.Status != "" {
 		query += ` AND projects.status = ?`
 		args = append(args, filter.Status)
-	} else {
-		query += ` AND projects.status != 'finished'`
 	}
 
-	// working показываем, только если в нём ещё можно занять слот (open или review)
-	query += ` AND (projects.status != 'working'
-		OR EXISTS (SELECT 1 FROM slots WHERE slots.project_id = projects.id AND slots.status IN ('open', 'review')))`
-
-	// «Мои»: создал сам или исполнитель в слоте
+	// «Мои»: создал сам или участвую в проекте, даже если свободных слотов уже нет.
 	if filter.Filter == "mine" {
 		query += ` AND (projects.owner_id = ?
-			OR EXISTS (SELECT 1 FROM slots WHERE slots.project_id = projects.id AND slots.user_id = ?))`
-		args = append(args, meID, meID)
+			OR ` + ProjectParticipantSQL + `)`
+		args = append(args, meID, meID, meID)
 	}
 
 	// «Моя роль»: есть open или review слот моей роли
@@ -46,8 +40,17 @@ func SearchProjects(filter models.ProjectFilter, meID int) ([]models.ProjectCard
 		args = append(args, filter.Rolle)
 	}
 
-	// новые проекты сверху
-	query += ` ORDER BY projects.id DESC`
+	// Фильтруем все совпадения до сортировки и разбиения на страницы.
+	if filter.Query != "" {
+		query += ` AND nota_contains(projects.name || ' ' || projects.description || ' ' || users.Nickname || ' ' ||
+   COALESCE((SELECT group_concat(s.rolle,' ') FROM slots s WHERE s.project_id=projects.id),''),?)=1`
+		args = append(args, filter.Query)
+	}
+	// Сначала новые по времени создания; при одинаковой дате — больший ID.
+	// julianday корректно сравнивает SQLite-дату и ISO-дату с часовым поясом.
+	query += ` ORDER BY julianday(projects.created_at) DESC, projects.id DESC LIMIT ? OFFSET ?`
+	limit, offset := filter.SearchPage.Bounds()
+	args = append(args, limit+1, offset)
 
 	rows, err := models.UserDB.Query(query, args...)
 	if err != nil {
@@ -76,22 +79,37 @@ func SearchProjects(filter models.ProjectFilter, meID int) ([]models.ProjectCard
 		}
 		projects[i].Slots = slots
 		projects[i].Counts = CountSlots(slots)
+		projects[i].Activity, err = ActivityStats(projects[i].ID, meID)
+		if err != nil {
+			return nil, err
+		}
+		projects[i].Images, err = ProjectImages(projects[i].ID)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	return projects, nil
 }
 
 // один проект для страницы проекта (вместе со слотами и ником автора)
-func GetProjectCard(projectID int) (*models.ProjectCard, error) {
+func GetProjectCard(projectID, viewerID int) (*models.ProjectCard, error) {
 
 	query := `SELECT projects.id, projects.name, projects.description, projects.status, projects.privacy,
-	projects.created_at, projects.owner_id, users.Nickname
+	projects.created_at, projects.owner_id, users.Nickname,
+ CASE WHEN projects.owner_id = ? OR EXISTS (
+  SELECT 1 FROM slots repo_slot
+  JOIN applicationsSlot repo_app ON repo_app.slot_id = repo_slot.id
+   AND repo_app.user_id = repo_slot.user_id AND repo_app.status = 'approved'
+  WHERE repo_slot.project_id = projects.id AND repo_slot.user_id = ?
+   AND repo_slot.status = 'close'
+ ) THEN projects.repo ELSE '' END
 	FROM projects
 	INNER JOIN users ON users.id = projects.owner_id
 	WHERE projects.id = ?`
 
 	var p models.ProjectCard
-	err := models.UserDB.QueryRow(query, projectID).Scan(&p.ID, &p.Name, &p.Description, &p.Status, &p.Privacy, &p.CreatAt, &p.OwnerID, &p.OwnerNickname)
+	err := models.UserDB.QueryRow(query, viewerID, viewerID, projectID).Scan(&p.ID, &p.Name, &p.Description, &p.Status, &p.Privacy, &p.CreatAt, &p.OwnerID, &p.OwnerNickname, &p.Repo)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, fmt.Errorf("проект не найден")
@@ -104,6 +122,14 @@ func GetProjectCard(projectID int) (*models.ProjectCard, error) {
 		return nil, err
 	}
 	p.Counts = CountSlots(p.Slots)
+	p.Activity, err = ActivityStats(p.ID, viewerID)
+	if err != nil {
+		return nil, err
+	}
+	p.Images, err = ProjectImages(p.ID)
+	if err != nil {
+		return nil, err
+	}
 
 	return &p, nil
 }
@@ -111,7 +137,9 @@ func GetProjectCard(projectID int) (*models.ProjectCard, error) {
 // слоты проекта со стеком (id и название технологий)
 func GetSlotsShortByProjectID(projectID int) ([]models.SlotShort, error) {
 
-	query := `SELECT id, name, description, rolle, status, user_id FROM slots WHERE project_id = ? ORDER BY id`
+	// Ник получаем тем же запросом, без загрузки профилей и истории участников.
+	query := `SELECT s.id, s.name, s.description, s.rolle, s.status, s.user_id, COALESCE(u.Nickname, '')
+ FROM slots s LEFT JOIN users u ON u.id=s.user_id WHERE s.project_id=? ORDER BY s.id`
 
 	rows, err := models.UserDB.Query(query, projectID)
 	if err != nil {
@@ -124,7 +152,7 @@ func GetSlotsShortByProjectID(projectID int) ([]models.SlotShort, error) {
 		var slot models.SlotShort
 		var userID sql.NullInt64 // исполнителя может не быть (NULL)
 
-		err := rows.Scan(&slot.ID, &slot.Name, &slot.Description, &slot.Rolle, &slot.Status, &userID)
+		err := rows.Scan(&slot.ID, &slot.Name, &slot.Description, &slot.Rolle, &slot.Status, &userID, &slot.UserNickname)
 		if err != nil {
 			return nil, fmt.Errorf("ошибка сканирования слота: %w", err)
 		}
@@ -134,6 +162,38 @@ func GetSlotsShortByProjectID(projectID int) ([]models.SlotShort, error) {
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("ошибка чтения слотов: %w", err)
+	}
+
+	// Технологии всех назначенных участников проекта читаем одним запросом.
+	// Описание опыта и другие поля профиля в этот ответ не включаются.
+	userStacks := map[int][]models.UserStackID{}
+	techRows, err := models.UserDB.Query(`SELECT DISTINCT us.user_id,t.id,t.name
+ FROM slots s JOIN user_stacks us ON us.user_id=s.user_id
+ JOIN stacks t ON t.id=us.stack_id WHERE s.project_id=? ORDER BY us.user_id,t.id`, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("получение технологий участников: %w", err)
+	}
+	for techRows.Next() {
+		var userID int
+		var tech models.UserStackID
+		if err := techRows.Scan(&userID, &tech.ID, &tech.Name); err != nil {
+			techRows.Close()
+			return nil, err
+		}
+		userStacks[userID] = append(userStacks[userID], tech)
+	}
+	err = techRows.Err()
+	techRows.Close()
+	if err != nil {
+		return nil, err
+	}
+	for i := range slots {
+		slots[i].UserStack = []models.UserStackID{}
+		if slots[i].UserID != nil {
+			if technologies := userStacks[*slots[i].UserID]; technologies != nil {
+				slots[i].UserStack = technologies
+			}
+		}
 	}
 
 	// стек каждого слота

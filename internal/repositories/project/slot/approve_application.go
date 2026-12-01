@@ -62,6 +62,47 @@ func ApproveSlotApplication(slotID, applicantID, ownerID int) error {
 		return ErrApprovalConflict
 	}
 
+	// Уведомляем выбранного кандидата и остальных людей в очереди.
+	_, err = tx.Exec(`
+  INSERT INTO notifications(user_id, text, project_id)
+  SELECT a.user_id,
+      CASE WHEN a.user_id = ?
+          THEN 'Вы приняты в команду.'
+          ELSE 'Ваш отклик отклонён: на слот выбран другой разработчик.'
+      END || ' Слот «' || s.name || '», проект «' || p.name || '».',
+      p.id
+  FROM applicationsSlot a
+  JOIN slots s ON s.id = a.slot_id
+  JOIN projects p ON p.id = s.project_id
+  WHERE a.slot_id = ?
+    AND (a.status = 'pending' OR (a.status = 'approved' AND a.user_id = ?))
+ `, applicantID, slotID, applicantID)
+	if err != nil {
+		return fmt.Errorf("уведомление о решении по заявкам: %w", err)
+	}
+
+	// Приглашённым без отклика сообщаем, что набор уже закрыт.
+	// Кандидатам из очереди выше уже отправлено сообщение об отказе.
+	_, err = tx.Exec(`
+  INSERT INTO notifications(user_id, text, project_id)
+  SELECT DISTINCT i.user_id,
+      'Приглашение отменено: набор на слот «' || s.name ||
+      '» в проекте «' || p.name || '» закрыт.',
+      p.id
+  FROM invites i
+  JOIN slots s ON s.id = i.slot_id
+  JOIN projects p ON p.id = s.project_id
+  WHERE i.slot_id = ? AND i.status = 'pending'
+    AND NOT EXISTS (
+        SELECT 1 FROM applicationsSlot a
+        WHERE a.slot_id = i.slot_id AND a.user_id = i.user_id
+          AND a.status IN ('pending', 'approved')
+    )
+ `, slotID)
+	if err != nil {
+		return fmt.Errorf("уведомление об отмене приглашений: %w", err)
+	}
+
 	// Отклоняем оставшиеся заявки, которые ещё ждут решения.
 	_, err = tx.Exec(`
 		UPDATE applicationsSlot

@@ -4,6 +4,7 @@ import (
 	"HOTA/internal/models"
 	"HOTA/internal/repositories"
 	"HOTA/internal/service"
+	"HOTA/internal/textguard"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -27,8 +28,8 @@ func DescriptionUser(w http.ResponseWriter, r *http.Request) {
 	}
 	defer r.Body.Close()
 
-	if len(about.About) > 200 {
-		http.Error(w, "Описание слишком длинное", http.StatusBadRequest)
+	if err := textguard.Validate(about.About, 200, 4); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 

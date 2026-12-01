@@ -8,8 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -48,20 +48,20 @@ func SearchProjects(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// мой профиль: роль нужна для «Моя роль» и для сортировки
-	me := repositories.Get_userdb(userID)
-	filter.Rolle = me.Rolle
-
-	// мой стек — для сортировки «сначала то, что мне подходит»
-	myStack, err := repositories.GetStacksByUserID(userID)
+	page, err := service.ParseSearchPage(r)
 	if err != nil {
-		fmt.Printf("Ошибка получения моего стека %v\n", err)
-		http.Error(w, "Ошибка получения стека", http.StatusInternalServerError)
+		http.Error(w, err.Error(), 400)
 		return
 	}
-	uMenya := map[int]bool{} // id технологий, которые у меня есть
-	for _, s := range myStack {
-		uMenya[s.ID] = true
+	filter.SearchPage = page
+	if !service.AllowUserAction(w, userID, "search", 60, time.Minute) {
+		return
+	}
+
+	// Роль нужна только для отбора «Моя роль». Список сортируется по дате создания.
+	if filter.Filter == "role" {
+		me := repositories.Get_userdb(userID)
+		filter.Rolle = me.Rolle
 	}
 
 	projects, err := projectRepo.SearchProjects(filter, userID)
@@ -71,55 +71,12 @@ func SearchProjects(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// текстовый поиск: название, описание, ник автора, роли слотов
-	result := []models.ProjectCard{}
-	for _, p := range projects {
-		if projectTextFound(filter.Query, p) {
-			result = append(result, p)
-		}
+	more := len(projects) > page.Limit
+	if more {
+		projects = projects[:page.Limit]
 	}
-
-	// сначала проекты, которые мне больше подходят
-	sort.SliceStable(result, func(i, j int) bool {
-		return podhodit(result[i], me.Rolle, uMenya) > podhodit(result[j], me.Rolle, uMenya)
-	})
+	service.SearchPageHeaders(w, page, more)
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(result)
-}
-
-// есть ли текст поиска в названии, описании, нике автора или ролях слотов
-// ищем без учёта больших и маленьких букв (работает и для русских)
-func projectTextFound(text string, p models.ProjectCard) bool {
-	if text == "" {
-		return true // текста нет — подходит любой
-	}
-
-	vse := []string{p.Name, p.Description, p.OwnerNickname}
-	for _, slot := range p.Slots {
-		vse = append(vse, slot.Rolle)
-	}
-
-	stroka := strings.ToLower(strings.Join(vse, " "))
-	return strings.Contains(stroka, strings.ToLower(text))
-}
-
-// насколько проект мне подходит: смотрим только открытые слоты
-// +1 за каждую мою технологию в слоте, +2 если роль слота — моя
-func podhodit(p models.ProjectCard, myRolle string, uMenya map[int]bool) int {
-	ochki := 0
-	for _, slot := range p.Slots {
-		if slot.Status != "open" {
-			continue
-		}
-		for _, s := range slot.Stack {
-			if uMenya[s.ID] {
-				ochki++
-			}
-		}
-		if slot.Rolle == myRolle {
-			ochki += 2
-		}
-	}
-	return ochki
+	json.NewEncoder(w).Encode(projects)
 }

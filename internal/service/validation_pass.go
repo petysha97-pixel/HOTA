@@ -27,8 +27,7 @@ func ValidateUpdatePass(id int, oldPass, newPass string) error {
 	}
 
 	//Хеширование введенного старого пароля
-	if err := CheckPassword(storedHash, oldPass); 
-	err != nil {
+	if err := CheckPassword(storedHash, oldPass); err != nil {
 		return errors.New("введенный пароль не верный")
 	}
 
@@ -43,17 +42,25 @@ func ValidateUpdatePass(id int, oldPass, newPass string) error {
 	}
 
 	//Сравнение нового пароля со старым
-	if hashNewPass == storedHash {                      //проверить на птоснный false, тк при хешировании соль разная
+	if CheckPassword(storedHash, newPass) == nil {
 		return errors.New("новый пароль не может совпадать с текущим")
 	}
 
-	//Обновление пароля в БД
-	updateQuery := "UPDATE users SET Password = ? WHERE id = ?"
-	_, err = models.UserDB.Exec(updateQuery, hashNewPass, id)
+	// Меняем пароль и отзываем все прежние токены одним запросом.
+	updateQuery := "UPDATE users SET Password = ?, token_version = token_version + 1 WHERE id = ? AND Password = ?"
+	result, err := models.UserDB.Exec(updateQuery, hashNewPass, id, storedHash)
 	if err != nil {
 		return fmt.Errorf("ошибка обновления пароля: %w", err)
 	}
 
+	// Если пароль уже поменял другой запрос, не перезаписываем его.
+	count, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("проверка смены пароля: %w", err)
+	}
+	if count != 1 {
+		return ErrCredentialsChanged
+	}
 	return nil
 }
 

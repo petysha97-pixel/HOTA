@@ -11,7 +11,7 @@ func ValidateUserFilter(filter models.UserFilter) error {
 	return validation.ValidateStruct(&filter,
 
 		// текст поиска
-		validation.Field(&filter.Query, validation.Length(0, 50).Error("текст поиска не должен быть больше 50 символов")),
+		validation.Field(&filter.Query, validation.RuneLength(0, 50).Error("текст поиска не должен быть больше 50 символов")),
 
 		// роль — из каталога ролей
 		validation.Field(&filter.Rolle, validation.By(RoleExists)),

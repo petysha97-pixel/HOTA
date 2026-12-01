@@ -36,7 +36,7 @@ func UpdateStackInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	defer r.Body.Close()
 
-	// описание до 300 символов
+	// Описание: до 200 символов и 4 строк; без чрезмерных надстрочных знаков.
 	if err := service.ValidateStackInfo(info); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return

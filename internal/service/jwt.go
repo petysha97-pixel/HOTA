@@ -2,79 +2,77 @@ package service
 
 import (
 	"HOTA/internal/models"
+	"errors"
 	"fmt"
+	"github.com/golang-jwt/jwt/v5"
 	"os"
 	"strconv"
 	"time"
-
-	"github.com/golang-jwt/jwt/v5"
-	_ "github.com/joho/godotenv/autoload"
 )
 
-// создаем токен при авторизации
-func CreatJWT(id int) (*models.AuotOut, error) {
-	// Читаем секрет из переменных окружения
-	secretStr := os.Getenv("SECRET_JWT")
-	if secretStr == "" {
-		return nil, fmt.Errorf("критическая ошибка: SECRET_JWT не задан в .env")
-	}
-
-	// Переводим строковый секрет в массив байт
-	var secretJWT = []byte(secretStr)
-
-	exp := time.Now().Add(time.Hour * 24)
-
-	claims := &jwt.RegisteredClaims{
-		ExpiresAt: jwt.NewNumericDate(exp),
-		Issuer:    "balance",
-		Subject:   strconv.Itoa(id),
-	}
-
-	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	ss, err := token.SignedString(secretJWT)
-	if err != nil {
-		return nil, fmt.Errorf("Ошибка создания токена %w", err)
-	}
-
-	DTO := models.AuotOut{
-		Token: ss,
-	}
-
-	return &DTO, nil
+// Версия связывает токен с текущими сессиями пользователя.
+type sessionClaims struct {
+	TokenVersion int `json:"token_version"`
+	jwt.RegisteredClaims
 }
 
-// валидация токена
-func ValidateToken(tokenString string) (string, error) {
-	// Читаем секрет из переменных окружения
-	secretStr := os.Getenv("SECRET_JWT")
-	if secretStr == "" {
-		return "", fmt.Errorf("критическая ошибка: SECRET_JWT не задан в .env")
+var ErrCredentialsChanged = errors.New("данные входа изменились, войдите заново")
+
+// Создаём токен после регистрации или для уже проверенного пользователя.
+func CreatJWT(id int) (*models.AuotOut, error) { return createJWT(id, "") }
+
+// При входе выдаём токен только для того хеша, который проверили по паролю.
+func CreatJWTForPassword(id int, checkedHash string) (*models.AuotOut, error) {
+	return createJWT(id, checkedHash)
+}
+func createJWT(id int, checkedHash string) (*models.AuotOut, error) {
+	secret := os.Getenv("SECRET_JWT")
+	if secret == "" {
+		return nil, fmt.Errorf("SECRET_JWT не задан")
 	}
-
-	// Переводим строковый секрет в массив байт
-	var secretJWT = []byte(secretStr)
-
-	// Парсим токен, используя структуру jwt.RegisteredClaims (так как вы её указали при создании)
-	token, err := jwt.ParseWithClaims(tokenString, &jwt.RegisteredClaims{}, func(t *jwt.Token) (interface{}, error) {
-		// ОБЯЗАТЕЛЬНАЯ ПРОВЕРКА: убеждаемся, что алгоритм именно HMAC (HS256)
-		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
-			return nil, fmt.Errorf("неожиданный метод подписи: %v", t.Header["alg"])
-		}
-		// Возвращаем секрет для проверки подписи
-		return secretJWT, nil
-	})
-
+	var version int
+	var currentHash string
+	err := models.UserDB.QueryRow("SELECT token_version, Password FROM users WHERE id = ?", id).Scan(&version, &currentHash)
 	if err != nil {
-		return "", fmt.Errorf("токен невалиден или просрочен: %w", err)
+		return nil, fmt.Errorf("получение версии сессий: %w", err)
 	}
-
-	// Проверяем валидность и достаем Claims
-	if claims, ok := token.Claims.(*jwt.RegisteredClaims); ok && token.Valid {
-		// Так как вы записали ID пользователя в поле Subject: Subject: strconv.Itoa(id),
-		// мы достаем его обратно из поля Subject (оно будет строкой)
-		userID := claims.Subject
-		return userID, nil
+	if checkedHash != "" && checkedHash != currentHash {
+		return nil, ErrCredentialsChanged
 	}
+	claims := &sessionClaims{TokenVersion: version, RegisteredClaims: jwt.RegisteredClaims{
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(24 * time.Hour)),
+		IssuedAt:  jwt.NewNumericDate(time.Now()), Issuer: "balance", Subject: strconv.Itoa(id),
+	}}
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
+	signed, err := token.SignedString([]byte(secret))
+	if err != nil {
+		return nil, fmt.Errorf("создание токена: %w", err)
+	}
+	return &models.AuotOut{Token: signed}, nil
+}
 
-	return "", fmt.Errorf("не удалось прочитать данные из токена")
+// Проверяем подпись, срок, издателя и актуальную версию сессий в БД.
+func ValidateToken(tokenString string) (string, error) {
+	secret := os.Getenv("SECRET_JWT")
+	if secret == "" {
+		return "", fmt.Errorf("SECRET_JWT не задан")
+	}
+	claims := &sessionClaims{}
+	token, err := jwt.ParseWithClaims(tokenString, claims, func(t *jwt.Token) (any, error) { return []byte(secret), nil },
+		jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired(), jwt.WithIssuer("balance"))
+	if err != nil || !token.Valid {
+		return "", fmt.Errorf("токен невалиден: %w", err)
+	}
+	id, err := strconv.Atoi(claims.Subject)
+	if err != nil || id <= 0 || claims.TokenVersion < 1 {
+		return "", errors.New("неверные данные сессии")
+	}
+	var version int
+	if err := models.UserDB.QueryRow("SELECT token_version FROM users WHERE id = ?", id).Scan(&version); err != nil {
+		return "", fmt.Errorf("проверка сессии: %w", err)
+	}
+	if claims.TokenVersion != version {
+		return "", errors.New("сессия завершена, войдите заново")
+	}
+	return claims.Subject, nil
 }

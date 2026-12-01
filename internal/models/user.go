@@ -132,6 +132,7 @@ type UpdateStacks struct {
 
 // фильтры поиска разработчиков (приходят из адресной строки)
 type UserFilter struct {
+	SearchPage
 	Query   string // текст: ищем в нике, имени, роли и технологиях
 	Rolle   string // роль из таблицы roles
 	Grade   string // Junior / Middle / Senior, только вместе с ролью

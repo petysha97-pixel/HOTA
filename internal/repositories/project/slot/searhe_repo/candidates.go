@@ -7,8 +7,6 @@ import (
 	"strings"
 )
 
-
-
 func FindCandidates(role string, stackIDs []int, ownerID int, query string, grade string) ([]models.Candidate, error) {
 	if len(stackIDs) == 0 {
 		return []models.Candidate{}, nil
@@ -30,10 +28,10 @@ func FindCandidates(role string, stackIDs []int, ownerID int, query string, grad
 		       role_score,
 		       (matched_stack * 100 / %[1]d * 75 + role_score * 25) / 100 AS match_percent
 		FROM (
-			SELECT u.id, u.nickname, u.name, u.role,
+			SELECT u.id, u.nickname, u.name, u.Rolle AS role,
 			       COUNT(DISTINCT CASE WHEN us.stack_id IN (%[2]s) THEN us.stack_id END) AS matched_stack,
 			       COUNT(DISTINCT us.stack_id) AS stack_count,
-			       CASE WHEN u.role = ? THEN 100 ELSE 0 END AS role_score
+			       CASE WHEN u.Rolle = ? THEN 100 ELSE 0 END AS role_score
 			FROM users u
 			JOIN user_stacks us ON us.user_id = u.id
 			WHERE u.id <> ?

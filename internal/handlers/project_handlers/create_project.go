@@ -5,8 +5,11 @@ import (
 	"HOTA/internal/repositories/project"
 	"HOTA/internal/service"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"strings"
+	"time"
 )
 
 func CreatProject(w http.ResponseWriter, r *http.Request) {
@@ -15,6 +18,11 @@ func CreatProject(w http.ResponseWriter, r *http.Request) {
 	userID, err := service.ContextUserIDValid(r)
 	if err != nil {
 		http.Error(w, "Не авторизован", http.StatusUnauthorized)
+		return
+	}
+
+	// Не даём обходить квоту частоты созданием запросов с разных адресов.
+	if !service.AllowUserAction(w, userID, "project-create", 5, time.Hour) {
 		return
 	}
 
@@ -28,36 +36,12 @@ func CreatProject(w http.ResponseWriter, r *http.Request) {
 	}
 	defer r.Body.Close()
 
-	//валидация
-	if creat.Name == "" {
-		http.Error(w, "Название комнаты обязателен", http.StatusBadRequest)
-		return
-	}
-	if len(creat.Name) > 50 {
-		http.Error(w, "Название комнаты не должно быть больше 50 символов", http.StatusBadRequest)
-		return
-	}
-
-	if creat.Description == "" {
-		http.Error(w, "Описание комнаты обязателен", http.StatusBadRequest)
-		return
-	}
-
-	if len(creat.Description) > 300 {
-		http.Error(w, "Описание комнаты не должно быть больше 300 символов", http.StatusBadRequest)
-		return
-	}
-
-	if len(creat.Slots) > 6 {
-		http.Error(w, "Максимум допустимо 6 слотов", http.StatusBadRequest)
-		return
-	}
-	if len(creat.Slots) == 0 {
-		http.Error(w, "Хотя бы 1 слот должен быть", http.StatusBadRequest)
-		return
-	}
-	if creat.Privacy == "" {
-		http.Error(w, "Поле privacy обязательно", http.StatusBadRequest)
+	// Состояние назначает сервер, остальные поля проверяем общими правилами.
+	creat.Status = "draft"
+	creat.Name = strings.TrimSpace(creat.Name)
+	creat.Description = strings.TrimSpace(creat.Description)
+	if err := service.ValidateProlectStruct(creat); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
@@ -92,6 +76,10 @@ func CreatProject(w http.ResponseWriter, r *http.Request) {
 
 	// проект и слоты сохраняются одной транзакцией: при ошибке не остаётся ничего
 	if err = project.CreateProjectWithSlots(roomModel, creatSlot); err != nil {
+		if errors.Is(err, project.ErrProjectQuota) {
+			http.Error(w, err.Error(), 409)
+			return
+		}
 		fmt.Printf("Ошибка создания проекта %v\n", err)
 		http.Error(w, "Ошибка создания проекта", http.StatusInternalServerError)
 		return

@@ -2,6 +2,7 @@ package service
 
 import (
 	"HOTA/internal/models"
+	"HOTA/internal/textguard"
 	"database/sql"
 	"errors"
 	"regexp"
@@ -21,7 +22,7 @@ func ValidateStruct(User models.User) error {
 		validation.Field(&User.Password, validation.Required, validation.Length(8, 30), validation.By(ValidatePasswors)),
 
 		// Никнейм (от 2 символов)
-		validation.Field(&User.Nickname, validation.Required, validation.Length(2, 20), validation.By(UNIK_Nickname)),
+		validation.Field(&User.Nickname, validation.Required, validation.RuneLength(2, 20), validation.By(textguard.Rule(20, 1)), validation.By(UNIK_Nickname)),
 
 		// Роль обязательна и должна быть одной из строго заданных на фронтенде
 		validation.Field(&User.Rolle, validation.Required, validation.By(RoleExists)),
@@ -30,7 +31,7 @@ func ValidateStruct(User models.User) error {
 		validation.Field(&User.Grade, validation.Required, validation.In(Grades...)),
 
 		// ФИО по желанию
-		validation.Field(&User.Name, validation.Length(0, 60)),
+		validation.Field(&User.Name, validation.RuneLength(0, 60), validation.By(textguard.Rule(60, 1))),
 
 		// Стек обязателен. Мы проверяем каждый элемент массива (каждую строку технологии)
 		validation.Field(&User.StackID, validation.Required, validation.Length(1, 6), validation.Each(

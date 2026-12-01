@@ -2,11 +2,14 @@ package slot
 
 import (
 	"HOTA/internal/models"
+	projectRepo "HOTA/internal/repositories/project"
 	"fmt"
+	"strings"
 )
 
 // Получаем входящие приглашения и уведомления разработчика.
 func GetInbox(userID int) (models.InboxResponse, error) {
+
 	response := models.InboxResponse{
 		Invites:       []models.InboxInvite{},
 		Notifications: []models.InboxNotification{},
@@ -51,12 +54,13 @@ func GetInbox(userID int) (models.InboxResponse, error) {
 
 	// Получаем только уведомления этого пользователя.
 	rows, err = models.UserDB.Query(`
-  SELECT n.id, n.text, n.project_id, COALESCE(p.name, ''), n.is_read, n.created_at
+  SELECT n.id, n.text, projects.id, COALESCE(projects.name, ''), n.is_read, n.created_at
   FROM notifications n
-  LEFT JOIN projects p ON p.id = n.project_id
+  LEFT JOIN projects ON projects.id = n.project_id
+   AND (projects.privacy = 'public' OR projects.owner_id = ? OR `+projectRepo.ProjectParticipantSQL+`)
   WHERE n.user_id = ?
   ORDER BY n.id DESC
- `, userID)
+ `, userID, userID, userID, userID)
 	if err != nil {
 		return response, fmt.Errorf("получение уведомлений: %w", err)
 	}
@@ -77,13 +81,26 @@ func GetInbox(userID int) (models.InboxResponse, error) {
 	return response, nil
 }
 
-// Помечаем уведомления пользователя прочитанными.
-func ReadNotifications(userID int) error {
-	_, err := models.UserDB.Exec(
-		"UPDATE notifications SET is_read = 1 WHERE user_id = ? AND is_read = 0",
-		userID,
-	)
-	if err != nil {
+// Читаем выбранные уведомления. Без списка читаем все свои уведомления.
+func ReadNotifications(userID int, ids []int) error {
+	query := "UPDATE notifications SET is_read = 1 WHERE user_id = ? AND is_read = 0"
+	args := []any{userID}
+
+	if ids != nil {
+		// Пустой список не меняет уведомления.
+		if len(ids) == 0 {
+			return nil
+		}
+
+		// Подставляем ID через параметры SQL.
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+		query += " AND id IN (" + placeholders + ")"
+		for _, id := range ids {
+			args = append(args, id)
+		}
+	}
+
+	if _, err := models.UserDB.Exec(query, args...); err != nil {
 		return fmt.Errorf("прочтение уведомлений: %w", err)
 	}
 	return nil

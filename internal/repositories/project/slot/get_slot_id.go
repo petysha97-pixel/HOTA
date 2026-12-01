@@ -41,6 +41,24 @@ func UpdateSlotByID(slotID, ownerID int, oldStatus, newStatus string) error {
 	}
 	defer tx.Rollback()
 
+	// При переоткрытии сообщаем исполнителю, что его сняли со слота.
+	// Читаем получателя до очистки user_id.
+	if oldStatus == "close" && newStatus == "open" {
+		_, err = tx.Exec(`
+   INSERT INTO notifications(user_id, text, project_id)
+   SELECT s.user_id,
+       'Вы сняты со слота «' || s.name || '» в проекте «' || p.name || '».',
+       p.id
+   FROM slots s
+   JOIN projects p ON p.id = s.project_id
+   WHERE s.id = ? AND s.status = 'close' AND s.user_id IS NOT NULL
+     AND p.owner_id = ? AND p.status != 'finished'
+  `, slotID, ownerID)
+		if err != nil {
+			return fmt.Errorf("уведомление о снятии со слота: %w", err)
+		}
+	}
+
 	// Меняем слот, только если его статус ещё тот, который прочитал обработчик.
 	// При переходе в open очищаем исполнителя.
 	result, err := tx.Exec(`

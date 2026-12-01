@@ -3,6 +3,7 @@ package service
 import (
 	"HOTA/internal/models"
 	"HOTA/internal/repositories"
+	"HOTA/internal/textguard"
 	"errors"
 
 	validation "github.com/go-ozzo/ozzo-validation/v4"
@@ -21,9 +22,9 @@ func StacksExist(value any) error {
 	return repositories.ValidateStacksExist(stackIDs)
 }
 
-// проверка описания опыта у технологии: по желанию, до 300 символов
+// проверка описания опыта у технологии: по желанию, до 200 символов и 4 строк
 func ValidateStackInfo(info models.StackChange) error {
 	return validation.ValidateStruct(&info,
-		validation.Field(&info.Description, validation.Length(0, 300).Error("описание опыта не должно быть больше 300 символов")),
+		validation.Field(&info.Description, validation.By(textguard.Rule(textguard.StackDescriptionLimit, 4))),
 	)
 }

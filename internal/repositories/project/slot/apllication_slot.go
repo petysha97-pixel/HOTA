@@ -20,6 +20,7 @@ func CreateApplication(slotID, userID int, message string) error {
 		WHERE s.id = ?
 		  AND s.status IN ('open', 'review')
 		  AND p.status != 'finished'
+		  AND p.privacy = 'public'
 		ON CONFLICT(slot_id, user_id) DO NOTHING
 	`, userID, message, slotID)
 	if err != nil {
@@ -117,6 +118,7 @@ func ReopenApplication(appID int, message string) error {
 		      WHERE s.id = applicationsSlot.slot_id
 		        AND s.status IN ('open', 'review')
 		        AND p.status != 'finished'
+		        AND p.privacy = 'public'
 		  )
 	`, message, appID)
 	if err != nil {

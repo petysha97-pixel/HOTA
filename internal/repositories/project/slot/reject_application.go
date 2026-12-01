@@ -60,6 +60,20 @@ func RejectSlotApplication(slotID, applicantID, ownerID int) error {
 		return fmt.Errorf("освобождение слота: %w", err)
 	}
 
+	// Сообщаем кандидату об отказе.
+	_, err = tx.Exec(`
+  INSERT INTO notifications(user_id, text, project_id)
+  SELECT ?,
+      'Ваш отклик отклонён. Слот «' || s.name || '», проект «' || p.name || '».',
+      p.id
+  FROM slots s
+  JOIN projects p ON p.id = s.project_id
+  WHERE s.id = ?
+ `, applicantID, slotID)
+	if err != nil {
+		return fmt.Errorf("уведомление об отказе: %w", err)
+	}
+
 	// Фиксируем отказ и изменение слота.
 	return tx.Commit()
 }

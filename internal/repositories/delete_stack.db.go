@@ -5,33 +5,27 @@ import (
 	"fmt"
 )
 
-// DeleteStackUser удаляет одну технологию из стека пользователя
-// последнюю удалить нельзя: стек обязателен
-func DeleteStackUser(userID int, stackID int) error {
-
-	// есть ли такая технология у пользователя
-	var ex bool
-	err := models.UserDB.QueryRow(`SELECT EXISTS(SELECT 1 FROM user_stacks WHERE user_id = ? AND stack_id = ?)`, userID, stackID).Scan(&ex)
+// Проверяем остаток и удаляем технологию одним запросом, включая параллельные удаления.
+func DeleteStackUser(userID, stackID int) error {
+	result, err := models.UserDB.Exec(`DELETE FROM user_stacks WHERE user_id=? AND stack_id=?
+  AND (SELECT COUNT(*) FROM user_stacks WHERE user_id=?)>1`, userID, stackID, userID)
 	if err != nil {
-		return fmt.Errorf("ошибка проверки стека пользователя: %w", err)
+		return fmt.Errorf("удаление технологии: %w", err)
 	}
-	if !ex {
+	count, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("проверка удаления технологии: %w", err)
+	}
+	if count == 1 {
+		return nil
+	}
+	// Отличаем последнюю технологию от отсутствующей после отказа в удалении.
+	var exists bool
+	if err := models.UserDB.QueryRow("SELECT EXISTS(SELECT 1 FROM user_stacks WHERE user_id=? AND stack_id=?)", userID, stackID).Scan(&exists); err != nil {
+		return fmt.Errorf("проверка технологии: %w", err)
+	}
+	if !exists {
 		return ErrStackNotFound
 	}
-
-	// последнюю не удаляем
-	count, err := CountUserStacks(userID)
-	if err != nil {
-		return err
-	}
-	if count <= 1 {
-		return ErrStackLast
-	}
-
-	_, err = models.UserDB.Exec(`DELETE FROM user_stacks WHERE user_id = ? AND stack_id = ?`, userID, stackID)
-	if err != nil {
-		return fmt.Errorf("ошибка удаления стека пользователя: %w", err)
-	}
-
-	return nil
+	return ErrStackLast
 }
